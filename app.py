@@ -6,7 +6,7 @@ Web Service & Background Daemon untuk Render.com / Cloud Hosting
 import os
 import time
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 import requests
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -30,7 +30,7 @@ service_stats = {
 
 
 def log_message(msg: str):
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    timestamp = (datetime.utcnow() + timedelta(hours=7)).strftime("%Y-%m-%d %H:%M:%S WIB")
     formatted = f"[{timestamp}] {msg}"
     print(formatted, flush=True)
     service_stats["logs"].insert(0, formatted)
@@ -75,8 +75,9 @@ class AsliiWatcher:
             if not self.login():
                 return []
 
-        # Ambil bulan aktif saat ini (misal '2026-11')
-        current_month = datetime.now().strftime("%Y-%m")
+        # Ambil bulan aktif saat ini berdasarkan waktu Indonesia (WIB = UTC+7)
+        wib_now = datetime.utcnow() + timedelta(hours=7)
+        current_month = wib_now.strftime("%Y-%m")
         try:
             resp = self.session.post(
                 f"{DEFAULT_URL}api/functions/attendance",
@@ -100,12 +101,11 @@ class AsliiWatcher:
                 data = resp.json().get("data", {})
                 rows = data.get("rows", [])
                 
-                # Cari data yang masih pending (status Pending atau belum disetujui)
+                # Cari data yang belum disetujui (approve adalah False atau belum True)
                 pending_rows = []
                 for r in rows:
-                    status = str(r.get("status", "")).strip().lower()
-                    approved = r.get("approved", None)
-                    if status == "pending" or approved is False or (not status and approved != True):
+                    approve_val = r.get("approve", None)
+                    if approve_val is False or approve_val is None:
                         pending_rows.append(r)
                 return pending_rows
             else:
@@ -128,7 +128,8 @@ class AsliiWatcher:
             return False
 
     def run_cycle(self):
-        service_stats["last_check"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        wib_now = datetime.utcnow() + timedelta(hours=7)
+        service_stats["last_check"] = wib_now.strftime("%Y-%m-%d %H:%M:%S WIB")
         pending_list = self.fetch_pending_attendance()
         
         if pending_list:
@@ -138,13 +139,13 @@ class AsliiWatcher:
                 tanggal = item.get("tanggal", "-")
                 jam = item.get("jam_masuk", "-")
                 tipe = item.get("jenis_absen", "-")
-                user_id = item.get("user_id", "")[:8]
+                user_name = item.get("user_roles", {}).get("username", "Karyawan")
                 
-                log_message(f"Memproses approval ID: {item_id} ({tanggal} {jam} [{tipe}]) ...")
+                log_message(f"Memproses approval: {user_name} ({tanggal} {jam} [{tipe}]) ...")
                 success = self.approve_attendance(item_id)
                 if success:
                     service_stats["total_approved"] += 1
-                    desc = f"ID {item_id[:8]} | {tanggal} {jam} [{tipe}]"
+                    desc = f"{user_name} | {tanggal} {jam} [{tipe}]"
                     service_stats["last_approved_info"] = desc
                     log_message(f"✅ BERHASIL DISETUJUI: {desc}")
                 else:
